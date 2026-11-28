@@ -1,0 +1,27 @@
+const assert=require('node:assert/strict'); const C=require('./core');
+const base={id:'CR-00001',journeyType:'One Way',customer:'Demo',car:'Toyota Innova',reg:'MH 09 AB 1234',pickup:'Ichalkaranji',drop:'Mumbai',start:'2026-12-01T08:00',end:'2026-12-02T17:00',status:'Confirmed',base:5000,batta:500,toll:0,discount:0,gst:0,payments:[]};
+assert.equal(C.validate(base),base);assert.equal(C.total(base),550000);assert.equal(C.payStatus(base),'Unpaid');
+let b=C.addPayment(base,3000,'UPI','2026-11-28','demo','p1');assert.equal(C.paid(b),300000);assert.equal(C.balance(b),250000);assert.equal(C.payStatus(b),'Partially paid');
+assert.throws(()=>C.addPayment(b,2501,'Cash','2026-11-28','','p2'),/outstanding/);assert.throws(()=>C.addPayment(b,0,'Cash','2026-11-28','','p2'),/positive/);
+b=C.addPayment(b,2500,'Cash','2026-11-28','','p2');assert.equal(C.payStatus(b),'Paid');assert.equal(C.balance(b),0);
+b=C.voidPayment(b,'p2','Correction');assert.equal(C.payStatus(b),'Partially paid');assert.equal(b.payments.length,2);assert.throws(()=>C.voidPayment(b,'p2','Again'),/already reversed/);
+assert.throws(()=>C.validate({...base,id:'CR-00002',reg:'MH09AB1234'},[base]),/overlapping/);assert.doesNotThrow(()=>C.validate({...base,id:'CR-00002',start:base.end,end:'2026-12-03T08:00'},[base]));assert.doesNotThrow(()=>C.validate(base,[base]));
+assert.throws(()=>C.validate({...base,journeyType:'Return',end:base.start}),/after pickup/);assert.throws(()=>C.validate({...base,discount:6000}),/Discount/);assert.throws(()=>C.validate({...base,base:-1}),/Invalid amount/);assert.throws(()=>C.validate({...b,base:100}),/below recorded/);assert.throws(()=>C.addPayment({...base,status:'Cancelled'},1,'Cash','2026-11-28','','x'),/cancelled/);assert.equal(C.total({...base,base:1000.25,batta:50.10,toll:100,discount:10.05,gst:20.10}),116040);
+assert.equal(C.journeyLabel(base),'One Way Rental');
+assert.equal(C.endLabel(base),'Drop');
+assert.equal(C.journeyLabel({...base,journeyType:undefined}),'Not specified');
+assert.throws(()=>C.validate({...base,journeyType:''}),/Select One Way/);
+assert.doesNotThrow(()=>C.validate({...base,journeyType:'Return'}));
+const returnTrip={...base,journeyType:'Return',returnLocation:'Ichalkaranji'};
+assert.equal(C.validate(returnTrip),returnTrip);
+assert.equal(C.endLabel(returnTrip),'Return');
+assert.equal(C.journeyLabel(returnTrip),'Return Rental');
+assert.equal(C.total(returnTrip),C.total(base));
+assert.throws(()=>C.validate({...returnTrip,id:'CR-00002'},[base]),/overlapping/);
+const one={...base,end:''};assert.doesNotThrow(()=>C.validate(one));assert.equal(C.reservationEnd(one),Date.parse('2026-12-02T00:00'));assert.throws(()=>C.validate({...one,id:'CR-00002',start:'2026-12-01T21:00'},[one]),/overlapping/);assert.doesNotThrow(()=>C.validate({...one,id:'CR-00002',start:'2026-12-02T00:00'},[one]));assert.throws(()=>C.validate({...returnTrip,end:''}),/Return date/);assert.equal(C.returnLocation({...returnTrip,returnLocation:''}),base.pickup);assert.equal(C.returnLocation(one),'');assert.throws(()=>C.validate({...returnTrip,id:'CR-00002',start:'2026-12-01T20:00'},[one]),/overlapping/);assert.throws(()=>C.validate({...one,start:'invalid'}),/valid pickup/);console.log('All 41 core assertions passed.');
+
+const time='2026-12-01T09:00:00.000Z', later='2026-12-01T14:00:00.000Z';
+assert.deepEqual(C.nextStatuses(base),['Ongoing','Cancelled']);
+const active=C.changeStatus(b,'Ongoing',time);assert.equal(active.status,'Ongoing');assert.equal(active.startedAt,time);assert.equal(active.updatedAt,time);assert.equal(active.id,b.id);assert.equal(active.payments,b.payments);assert.equal(C.payStatus(active),C.payStatus(b));assert.equal(b.status,'Confirmed');assert.deepEqual(active.statusHistory,[{from:'Confirmed',to:'Ongoing',at:time}]);
+assert.deepEqual(C.nextStatuses(active),['Completed','Cancelled']);const finished=C.changeStatus(active,'Completed',later);assert.equal(finished.status,'Completed');assert.equal(finished.completedAt,later);assert.equal(finished.startedAt,time);assert.equal(finished.statusHistory.length,2);assert.equal(C.balance(finished),C.balance(b));assert.deepEqual(C.nextStatuses(finished),[]);assert.throws(()=>C.changeStatus(finished,'Ongoing'),/not allowed/);assert.throws(()=>C.changeStatus(base,'Completed'),/not allowed/);assert.throws(()=>C.changeStatus(active,'Confirmed'),/not allowed/);assert.throws(()=>C.changeStatus(base,'Ongoing','bad'),/Invalid status/);
+const cancelled=C.changeStatus(b,'Cancelled',later);assert.equal(cancelled.cancelledAt,later);assert.equal(C.paid(cancelled),C.paid(b));assert.equal(C.balance(cancelled),C.balance(b));assert.deepEqual(C.nextStatuses(cancelled),[]);assert.throws(()=>C.changeStatus(cancelled,'Ongoing'),/not allowed/);assert.equal(C.changeStatus(active,'Cancelled',later).status,'Cancelled');assert.equal(C.changeStatus({...base,journeyType:undefined},'Ongoing',time).status,'Ongoing');assert.equal(C.journey(C.changeStatus({...base,journeyType:undefined},'Ongoing',time)),'Unspecified');console.log('All 28 additional status workflow assertions passed.');
